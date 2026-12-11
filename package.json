@@ -25,12 +25,32 @@
   },
   "author": "Samarth Saxena",
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=22"
   },
   "publishConfig": {
     "access": "public"
+  },
+  "keywords": [
+    "goodreads",
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "books",
+    "reading",
+    "claude",
+    "ai-agent"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/awesamarth/goodreads-mcp.git"
+  },
+  "homepage": "https://github.com/awesamarth/goodreads-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/awesamarth/goodreads-mcp/issues"
   }
 }
