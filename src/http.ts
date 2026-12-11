@@ -122,8 +122,7 @@ function requestOnce(urlOrPath: string, o: RequestOptions = {}): Promise<Res> {
 
     let delay = 1000;
     for (let attempt = 0; ; attempt++) {
-      const res = await fetch(url, { method: o.method ?? "GET", headers, body, redirect: "follow" });
-      if (!o.anonymous && res.url.startsWith(ORIGIN)) session.absorb(res);
+      const { res, finalUrl } = await follow(url, { method: o.method ?? "GET", headers, body }, !o.anonymous);
       if ((res.status === 429 || res.status === 503) && attempt < 3) {
         await sleep(delay + Math.random() * 500);
         delay *= 2;
@@ -132,18 +131,43 @@ function requestOnce(urlOrPath: string, o: RequestOptions = {}): Promise<Res> {
       const text = await res.text();
       if (o.anonymous && /WAFForbiddenException/.test(text.slice(0, 300)))
         throw new GoodreadsError("Goodreads' bot check blocked the request. Retry in a few minutes.", "waf");
-      check(res, text, urlOrPath, o);
-      return { status: res.status, url: res.url, text, headers: res.headers };
+      check(res, finalUrl, text, urlOrPath, o);
+      return { status: res.status, url: finalUrl, text, headers: res.headers };
     }
   });
 }
 
-function check(res: Response, text: string, path: string, o: RequestOptions) {
+/**
+ * Follow redirects by hand so cookies set along the way are sent on the next hop
+ * (Node's fetch doesn't, and Goodreads then redirects in a loop).
+ */
+async function follow(url: string, init: { method: string; headers: Record<string, string>; body?: string }, withCookies: boolean) {
+  let { method, body } = init;
+  for (let hop = 0; hop < 10; hop++) {
+    const headers = { ...init.headers };
+    if (withCookies && url.startsWith(ORIGIN)) headers.cookie = session.cookieHeader();
+    else delete headers.cookie;
+    const res = await fetch(url, { method, headers, body, redirect: "manual" });
+    if (withCookies && url.startsWith(ORIGIN)) session.absorb(res);
+    const loc = res.headers.get("location");
+    if (res.status < 300 || res.status >= 400 || !loc) return { res, finalUrl: url };
+    await res.body?.cancel();
+    url = new URL(loc, url).toString();
+    if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
+      method = "GET";
+      body = undefined;
+      delete init.headers["content-type"];
+    }
+  }
+  throw new GoodreadsError("Goodreads redirected too many times", "upstream");
+}
+
+function check(res: Response, url: string, text: string, path: string, o: RequestOptions) {
   if (res.status === 202 && (res.headers.get("x-amzn-waf-action") || !text.trim()))
     throw new GoodreadsError(`Goodreads put a bot check on ${path.split("?")[0]}. Retry in a few minutes.`, "waf");
   if (res.status === 429) throw new GoodreadsError("Goodreads is rate limiting; slow down", "rate_limited");
-  if (o.requireAuth !== false && res.url.startsWith(ORIGIN)) {
-    const p = new URL(res.url).pathname;
+  if (o.requireAuth !== false && url.startsWith(ORIGIN)) {
+    const p = new URL(url).pathname;
     if (p.startsWith("/user/sign_in") || p.startsWith("/ap/signin") || p.startsWith("/user/new"))
       throw new GoodreadsError("The Goodreads login has expired. Call the login tool.", "not_signed_in");
   }

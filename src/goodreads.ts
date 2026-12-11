@@ -307,6 +307,7 @@ async function graphql(query: string, variables: Record<string, unknown> = {}) {
   return d;
 }
 
+// Goodreads' GraphQL returns nothing at all for pages over 20.
 async function paginate(query: string, field: string, variables: Record<string, unknown>, limit: number, pageSize = 20) {
   const edges: any[] = [];
   let after: string | null = null;
@@ -513,7 +514,6 @@ export async function editions(bookId: Id, limit = 30) {
     "getEditions",
     { id: b.work.id },
     Math.min(limit, 200),
-    50,
   );
   return {
     work_id: b.work.legacyId,
@@ -607,7 +607,6 @@ export async function authorBooks(o: { authorId?: Id; bookId?: Id; limit?: numbe
     "getWorksByContributor",
     { input: { id: contributor.id } },
     Math.min(o.limit ?? 30, 200),
-    50,
   );
   return { author: contributor.name, author_id: contributor.legacyId, total: r.total, has_more: r.has_more, books: r.edges.map((e: any) => summary(e.node.bestBook, e.node.stats)) };
 }

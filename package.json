@@ -1,6 +1,6 @@
 {
   "name": "@awesamarth/goodreads-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Unofficial Goodreads MCP server and REST API for your own account",
   "type": "module",
   "license": "MIT",

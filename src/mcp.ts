@@ -69,7 +69,7 @@ const bookId = z.union([z.number().int(), z.string().regex(/^\d+/)]).describe("G
 const userId = z.union([z.number().int(), z.string().regex(/^\d+/)]).optional().describe("Another user's numeric id. Omit for the signed-in user.");
 
 export function createMcpServer() {
-  const server = new McpServer({ name: "goodreads", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: "goodreads", version: "0.1.1" }, { instructions: INSTRUCTIONS });
 
   server.registerTool(
     "whoami",
