@@ -1,7 +1,15 @@
 /** Find a Chromium-based browser and drive it briefly over the DevTools protocol. */
+import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, platform, tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+
+export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function which(bin: string) {
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) if (dir && existsSync(join(dir, bin))) return join(dir, bin);
+  return null;
+}
 
 export function findBrowser(explicit?: string): string | null {
   if (explicit) return explicit;
@@ -26,7 +34,7 @@ export function findBrowser(explicit?: string): string | null {
             `${env["PROGRAMFILES(X86)"]}\\Microsoft\\Edge\\Application\\msedge.exe`,
           ]
         : (["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "brave-browser", "microsoft-edge"]
-            .map((b) => Bun.which(b))
+            .map((b) => which(b))
             .filter(Boolean) as string[]);
   return candidates.find((c) => c && existsSync(c)) ?? null;
 }
@@ -64,13 +72,14 @@ export async function connect(wsUrl: string): Promise<Cdp> {
 /** Launch a browser with remote debugging on a free port; resolves to its HTTP base URL. */
 export async function launch(exe: string, profileDir: string, extraArgs: string[], url: string) {
   rmSync(join(profileDir, "DevToolsActivePort"), { force: true });
-  const proc = Bun.spawn(
-    [exe, "--remote-debugging-port=0", `--user-data-dir=${profileDir}`, "--no-first-run", "--no-default-browser-check", ...extraArgs, url],
-    { stdout: "ignore", stderr: "ignore" },
+  const proc: ChildProcess = spawn(
+    exe,
+    ["--remote-debugging-port=0", `--user-data-dir=${profileDir}`, "--no-first-run", "--no-default-browser-check", ...extraArgs, url],
+    { stdio: "ignore" },
   );
   let port: string | null = null;
   for (let i = 0; i < 100 && !port; i++) {
-    await Bun.sleep(100);
+    await sleep(100);
     try {
       port = readFileSync(join(profileDir, "DevToolsActivePort"), "utf8").split("\n")[0].trim() || null;
     } catch {}
@@ -98,7 +107,7 @@ export async function freshWafToken(): Promise<string | null> {
     await cdp.send("Page.navigate", { url: "https://www.goodreads.com/book/show/3" });
     let token: string | null = null;
     for (let i = 0; i < 60 && !token; i++) {
-      await Bun.sleep(250);
+      await sleep(250);
       const { cookies = [] } = await cdp.send("Network.getCookies", { urls: ["https://www.goodreads.com"] });
       token = cookies.find((c: any) => c.name === "aws-waf-token")?.value ?? null;
     }

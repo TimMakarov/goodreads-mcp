@@ -1,5 +1,5 @@
 /**
- * The saved Goodreads login: cookies captured once by `bun run login`, stored in
+ * The saved Goodreads login: cookies captured once by the login tool, stored in
  * ~/.goodreads-api/session.json (mode 600), and kept fresh from Set-Cookie headers.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";

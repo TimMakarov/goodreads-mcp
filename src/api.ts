@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { GoodreadsError } from "./http";
 import * as session from "./session";
+import * as auth from "./auth";
 import * as gr from "./goodreads";
 import { handleMcpRequest } from "./mcp";
 
@@ -89,8 +90,14 @@ app.get("/", (c) =>
   }),
 );
 
+app.post("/v1/login", async (c) => {
+  const body: any = await c.req.json().catch(() => ({}));
+  return c.json(await auth.login({ cookie: body.cookie, force: body.switch_account }));
+});
+app.post("/v1/logout", (c) => c.json(auth.logout()));
+
 app.get("/v1/status", async (c) => {
-  if (!session.hasSession()) return c.json({ ok: false, signed_in: false, message: "No login saved. Run `bun run login`." }, 503);
+  if (!session.hasSession()) return c.json({ ok: false, signed_in: false, message: "Not signed in. Call the MCP login tool or POST /v1/login." }, 503);
   try {
     return c.json({ ok: true, signed_in: true, account: await gr.me(), login_saved_at: session.savedAt() });
   } catch (e) {

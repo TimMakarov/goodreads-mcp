@@ -1,27 +1,36 @@
 {
-  "name": "goodreads-api",
+  "name": "@awesamarth/goodreads-mcp",
   "version": "0.1.0",
-  "description": "Unofficial Goodreads REST API and MCP server, using your own Goodreads login",
+  "description": "Unofficial Goodreads MCP server and REST API for your own account",
   "type": "module",
   "license": "MIT",
   "bin": {
-    "goodreads-mcp": "src/mcp-stdio.ts"
+    "goodreads-mcp": "dist/main.js"
   },
   "scripts": {
-    "login": "bun src/login.ts",
-    "start": "bun src/server.ts",
-    "dev": "bun --watch src/server.ts",
-    "mcp": "bun src/mcp-stdio.ts",
+    "build": "bun build src/main.ts --target=node --format=esm --outfile dist/main.js && chmod +x dist/main.js",
+    "prepack": "bun run build",
+    "dev": "bun src/main.ts --http",
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": {
+  "devDependencies": {
+    "@hono/node-server": "^2.1.11",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@types/bun": "^1.4.5",
+    "@types/node": "^26.6.12",
     "hono": "^5.0.1",
     "linkedom": "^0.18.15",
+    "typescript": "^7.0.2",
     "zod": "^4.6.7"
   },
-  "devDependencies": {
-    "@types/bun": "^1.4.5",
-    "typescript": "^7.0.2"
+  "author": "Samarth Saxena",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

@@ -78,11 +78,14 @@ function checkShelf(shelf: string) {
 
 // ------------------------------------------------------------------ identity
 let meCache: { id: number; name: string | null; profile_url: string } | null = null;
+export function forgetMe() {
+  meCache = null;
+}
 export async function me() {
   if (meCache) return meCache;
   const r = await request("/review/list?shelf=read&per_page=1&print=true");
   const id = idFrom(r.url, /\/review\/list\/(\d+)/);
-  if (!id) throw new GoodreadsError("The saved Goodreads login has expired. Run `bun run login` again.", "not_signed_in");
+  if (!id) throw new GoodreadsError("The Goodreads login has expired. Call the login tool.", "not_signed_in");
   const name = (txt(doc(r.text).querySelector("title")).match(/^(.*?)[’']s\s/) || [])[1] ?? null;
   meCache = { id, name, profile_url: `${ORIGIN}/user/show/${id}` };
   return meCache;
@@ -91,7 +94,7 @@ export async function me() {
 async function csrf() {
   const r = await request("/review/list?shelf=read&per_page=1&print=true");
   const m = r.text.match(/<meta name="csrf-token" content="([^"]+)"/);
-  if (!m) throw new GoodreadsError("No CSRF token; the saved login may have expired. Run `bun run login`.", "not_signed_in");
+  if (!m) throw new GoodreadsError("No CSRF token; the Goodreads login may have expired. Call the login tool.", "not_signed_in");
   return m[1];
 }
 

@@ -1,5 +1,5 @@
 /** HTTP to goodreads.com with the saved session. Serialised and spaced out, like one person browsing. */
-import { freshWafToken } from "./browsers";
+import { freshWafToken, sleep } from "./browsers";
 import * as session from "./session";
 
 export const ORIGIN = "https://www.goodreads.com";
@@ -32,7 +32,7 @@ let last = 0;
 function exclusive<T>(fn: () => Promise<T>): Promise<T> {
   const run = queue.then(async () => {
     const wait = last + MIN_GAP_MS - Date.now();
-    if (wait > 0) await Bun.sleep(wait);
+    if (wait > 0) await sleep(wait);
     try {
       return await fn();
     } finally {
@@ -92,7 +92,7 @@ export async function request(urlOrPath: string, o: RequestOptions = {}): Promis
 
 function requestOnce(urlOrPath: string, o: RequestOptions = {}): Promise<Res> {
   if (!o.anonymous && !session.hasSession())
-    throw new GoodreadsError("No Goodreads login saved. Run `bun run login` first.", "not_signed_in");
+    throw new GoodreadsError("Not signed in to Goodreads. Call the login tool.", "not_signed_in");
   return exclusive(async () => {
     const url = urlOrPath.startsWith("http") ? urlOrPath : ORIGIN + urlOrPath;
     const headers: Record<string, string> = {
@@ -125,7 +125,7 @@ function requestOnce(urlOrPath: string, o: RequestOptions = {}): Promise<Res> {
       const res = await fetch(url, { method: o.method ?? "GET", headers, body, redirect: "follow" });
       if (!o.anonymous && res.url.startsWith(ORIGIN)) session.absorb(res);
       if ((res.status === 429 || res.status === 503) && attempt < 3) {
-        await Bun.sleep(delay + Math.random() * 500);
+        await sleep(delay + Math.random() * 500);
         delay *= 2;
         continue;
       }
@@ -145,7 +145,7 @@ function check(res: Response, text: string, path: string, o: RequestOptions) {
   if (o.requireAuth !== false && res.url.startsWith(ORIGIN)) {
     const p = new URL(res.url).pathname;
     if (p.startsWith("/user/sign_in") || p.startsWith("/ap/signin") || p.startsWith("/user/new"))
-      throw new GoodreadsError("The saved Goodreads login has expired. Run `bun run login` again.", "not_signed_in");
+      throw new GoodreadsError("The Goodreads login has expired. Call the login tool.", "not_signed_in");
   }
   if (res.status === 404) throw new GoodreadsError(`Not found: ${path.split("?")[0]}`, "not_found");
   if (res.status === 403) throw new GoodreadsError(`Goodreads refused ${path.split("?")[0]} (private?)`, "forbidden");

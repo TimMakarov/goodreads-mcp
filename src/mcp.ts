@@ -5,9 +5,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 import { GoodreadsError } from "./http";
+import * as auth from "./auth";
 import * as gr from "./goodreads";
 
 const INSTRUCTIONS = `Live access to Goodreads through the user's own signed-in account.
+- If a tool says the user isn't signed in, call login. It opens a browser window on the Goodreads sign-in page; tell the user to sign in there.
 - The user's library: list_shelves and list_books (shelves, ratings, review text, private notes, dates read). get_my_book shows how the user has shelved, rated and reviewed one book.
 - Changing the library: shelve_book, unshelve_book, remove_book, rate_book, review_book, set_notes, set_dates, create_shelf, delete_shelf. These write to the user's real Goodreads account; only call them when the user asks for that change.
 - Catalog: search_books, lookup_isbn, get_book, get_reviews (other readers' reviews), similar_books, get_editions, get_series, get_author, author_books.
@@ -71,8 +73,29 @@ export function createMcpServer() {
 
   server.registerTool(
     "whoami",
-    { title: "Signed-in account", description: "The Goodreads account this server is signed in as.", inputSchema: {}, annotations: READ },
-    () => run(() => gr.me()),
+    { title: "Signed-in account", description: "Whether Goodreads is signed in, and as whom.", inputSchema: {}, annotations: READ },
+    () => run(() => auth.status()),
+  );
+
+  server.registerTool(
+    "login",
+    {
+      title: "Sign in to Goodreads",
+      description:
+        "Sign in to the user's Goodreads account. Opens a browser window on the Goodreads sign-in page and waits for the user to sign in there; the window closes by itself. If it is still waiting when this returns, ask the user to finish signing in and call login again. Does nothing if already signed in unless switch_account is true.",
+      inputSchema: {
+        switch_account: z.boolean().default(false).describe("Sign in again even if already signed in"),
+        cookie: z.string().optional().describe("Only when no browser is available: a Cookie request header copied from a signed-in goodreads.com tab"),
+      },
+      annotations: { readOnlyHint: false, openWorldHint: true },
+    },
+    (a) => run(() => auth.login({ cookie: a.cookie, force: a.switch_account })),
+  );
+
+  server.registerTool(
+    "logout",
+    { title: "Sign out", description: "Forget the saved Goodreads login on this machine.", inputSchema: {}, annotations: { readOnlyHint: false, destructiveHint: true } },
+    () => run(async () => auth.logout()),
   );
 
   server.registerTool(

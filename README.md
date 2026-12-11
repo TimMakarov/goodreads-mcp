@@ -1,74 +1,39 @@
-# goodreads-api
+# goodreads-mcp
 
-Unofficial Goodreads API and MCP server for your own account. Read your shelves, ratings and reviews, change them, and look up books, authors and reader reviews.
+Unofficial Goodreads MCP server for your own account. Read your shelves, ratings and reviews, change them, and look up books, authors and reader reviews.
 
-## Setup
+## Install
 
-Needs [Bun](https://bun.sh) and Chrome, Brave, Edge or Chromium.
-
-```sh
-bun install
-bun run login   # sign in to Goodreads in the window that opens; it closes when you're done
-```
-
-The login is saved to `~/.goodreads-api/session.json` and lasts about a year. `bun run login --status` checks it, `bun run login --logout` removes it.
-
-On a machine without a browser, copy the `Cookie` header from any goodreads.com request in your browser's dev tools and run `bun run login --cookie "<header>"`.
-
-## MCP
+Needs Node 22+ and Chrome, Brave, Edge or Chromium.
 
 ```sh
-claude mcp add goodreads -- bun /path/to/goodreads-api/src/mcp-stdio.ts
+claude mcp add goodreads -- npx -y @awesamarth/goodreads-mcp
 ```
 
-Tools:
+Other clients: command `npx`, args `-y @awesamarth/goodreads-mcp`.
 
-- Your library: `whoami`, `list_shelves`, `list_books`, `get_my_book`
+Then ask your agent anything about your Goodreads. The first time, it opens a browser window on the Goodreads sign-in page. Sign in and the window closes by itself. The login is saved in `~/.goodreads-api/` and lasts about a year.
+
+## Tools
+
+- Account: `login`, `logout`, `whoami`
+- Your library: `list_shelves`, `list_books`, `get_my_book`
 - Books: `search_books`, `lookup_isbn`, `get_book`, `get_reviews`, `similar_books`, `get_editions`, `get_series`
 - Authors: `get_author`, `author_books`
 - Changes: `shelve_book`, `unshelve_book`, `remove_book`, `rate_book`, `review_book`, `set_notes`, `set_dates`, `create_shelf`, `delete_shelf`
 
-`list_books` and `list_shelves` also take another user's id for public profiles.
-
-## REST
-
-`bun start` serves the API and an HTTP MCP endpoint (`/mcp`) on `http://127.0.0.1:7310`.
-
-| Endpoint | |
-|---|---|
-| `GET /v1/me` | Signed-in account |
-| `GET /v1/me/shelves` | Shelves and book counts |
-| `POST /v1/me/shelves` `{"name"}`, `DELETE /v1/me/shelves/{name}` | Create or delete a shelf |
-| `GET /v1/me/books?shelf=&sort=&order=&q=&page=&per_page=` | Your books. `all=true` returns every page |
-| `GET /v1/me/books/{book_id}` | Your shelf, rating, review, notes and dates for one book |
-| `PUT /v1/me/books/{book_id}/shelf` `{"shelf"}` | Add to a shelf |
-| `DELETE /v1/me/books/{book_id}/shelf/{shelf}` | Remove from a shelf |
-| `DELETE /v1/me/books/{book_id}` | Remove from your library |
-| `PUT /v1/me/books/{book_id}/rating` `{"rating"}` | Rate 1–5. `DELETE` clears |
-| `PUT /v1/me/books/{book_id}/review` `{"text", "rating", "spoiler"}` | Write a review. Empty text deletes it |
-| `PUT /v1/me/books/{book_id}/notes` `{"notes"}` | Private notes |
-| `PUT /v1/me/books/{book_id}/dates` `{"date_started", "date_read"}` | Reading dates |
-| `GET /v1/users/{user_id}/shelves`, `/books` | Someone else's public library |
-| `GET /v1/books/search?q=` | Search |
-| `GET /v1/books/isbn/{isbn}` | Book by ISBN |
-| `GET /v1/books/{book_id}` | Book details |
-| `GET /v1/books/{book_id}/reviews?min_rating=&max_rating=&limit=` | Reader reviews |
-| `GET /v1/books/{book_id}/similar`, `/editions`, `/series` | Related books |
-| `GET /v1/authors/{author_id}`, `/books` | Author and their books |
-
-Changes return the book's state as read back from Goodreads.
-
-Without `GOODREADS_API_TOKEN` the server only listens on localhost. Set it to require `Authorization: Bearer <token>` and listen on all interfaces.
+`list_books` and `list_shelves` also work on other people's public profiles.
 
 ## Limits
 
-These come from Goodreads, not this tool:
+These come from Goodreads:
 
 - Reading dates can be set but not cleared.
 - Rating a book moves it to "read".
 - Removing a book from want-to-read, currently-reading or read removes it from your library.
-- Author pages don't include birth or death dates.
 
-Goodreads sometimes blocks requests with a bot check. When that happens, a headless browser opens for a couple of seconds to get a new token and the request is retried.
+## REST API
+
+`npx @awesamarth/goodreads-mcp --http` serves a REST API and an HTTP MCP endpoint on `http://127.0.0.1:7310`. `GET /` lists the endpoints. Set `GOODREADS_API_TOKEN` to require a bearer token and listen on all interfaces.
 
 Not affiliated with Goodreads or Amazon.
