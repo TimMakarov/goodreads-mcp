@@ -1,0 +1,235 @@
+/**
+ * Goodreads MCP server. Exposed as Streamable HTTP at /mcp and over stdio (src/mcp-stdio.ts).
+ */
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { z } from "zod";
+import { GoodreadsError } from "./browser";
+import * as gr from "./goodreads";
+
+const INSTRUCTIONS = `Live access to Goodreads through the user's own signed-in account.
+- The user's library: list_shelves and list_books (shelves, ratings, review text, private notes, dates read). get_my_book shows how the user has shelved, rated and reviewed one book.
+- Changing the library: shelve_book, unshelve_book, rate_book, review_book. These write to the user's real Goodreads account; only call them when the user asks for that change.
+- Catalog: search_books, lookup_isbn, get_book, get_reviews (other readers' reviews), similar_books, get_editions, get_series, get_author, author_books.
+- Other users: pass user_id (the number in goodreads.com/user/show/<id>) to list_shelves / list_books. Private profiles return a forbidden error.
+- Book ids are Goodreads numeric book ids (goodreads.com/book/show/<id>). Shelf names are slugs: to-read, currently-reading, read, or custom shelves from list_shelves.
+- Link to a book's 'url' when citing it.`;
+
+const READ = { readOnlyHint: true, openWorldHint: true } as const;
+const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true } as const;
+
+// Drop nulls, empty arrays and empty strings to save tokens.
+function compact(v: any): any {
+  if (Array.isArray(v)) return v.map(compact);
+  if (v && typeof v === "object") {
+    const out: Record<string, any> = {};
+    for (const [k, x] of Object.entries(v)) {
+      if (x == null || x === "" || (Array.isArray(x) && !x.length)) continue;
+      out[k] = compact(x);
+    }
+    return out;
+  }
+  return v;
+}
+
+const ok = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(compact(data)) }] });
+const fail = (e: unknown) => ({
+  isError: true,
+  content: [{ type: "text" as const, text: e instanceof GoodreadsError ? `${e.code}: ${e.message}` : `error: ${String((e as Error)?.message ?? e)}` }],
+});
+const run = (fn: () => Promise<unknown>) => fn().then(ok, fail);
+
+const bookId = z.union([z.number().int(), z.string().regex(/^\d+/)]).describe("Goodreads book id, e.g. 54493401");
+const userId = z.union([z.number().int(), z.string().regex(/^\d+/)]).optional().describe("Another user's numeric id. Omit for the signed-in user.");
+
+export function createMcpServer() {
+  const server = new McpServer({ name: "goodreads", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+
+  server.registerTool(
+    "whoami",
+    { title: "Signed-in account", description: "The Goodreads account this server is signed in as.", inputSchema: {}, annotations: READ },
+    () => run(() => gr.me()),
+  );
+
+  server.registerTool(
+    "list_shelves",
+    { title: "List shelves", description: "Shelves with book counts, for the signed-in user or another user.", inputSchema: { user_id: userId }, annotations: READ },
+    ({ user_id }) => run(() => gr.shelves(user_id)),
+  );
+
+  server.registerTool(
+    "list_books",
+    {
+      title: "List books on shelves",
+      description:
+        "Books in a Goodreads library with the owner's rating, review text, private notes (own account only), shelves and dates read/added, plus book metadata. Paginated; set all=true to fetch the whole shelf in one call.",
+      inputSchema: {
+        user_id: userId,
+        shelf: z.string().default("all").describe('Shelf slug: "all", "read", "to-read", "currently-reading" or a custom shelf'),
+        sort: z
+          .enum(["date_added", "date_read", "date_started", "date_updated", "rating", "avg_rating", "title", "author", "num_pages", "date_pub", "num_ratings", "read_count", "review", "position", "random"])
+          .default("date_added"),
+        order: z.enum(["a", "d"]).default("d").describe("a = ascending, d = descending"),
+        query: z.string().optional().describe("Search within the library by title/author"),
+        page: z.number().int().min(1).default(1),
+        per_page: z.number().int().min(1).max(100).default(50),
+        all: z.boolean().default(false).describe("Fetch every page (up to max_books)"),
+        max_books: z.number().int().min(1).max(20000).default(2000),
+      },
+      annotations: READ,
+    },
+    (a) =>
+      run(() =>
+        a.all
+          ? gr.libraryAll({ userId: a.user_id, shelf: a.shelf, sort: a.sort, order: a.order, maxBooks: a.max_books })
+          : gr.library({ userId: a.user_id, shelf: a.shelf, sort: a.sort, order: a.order, query: a.query, page: a.page, perPage: a.per_page }),
+      ),
+  );
+
+  server.registerTool(
+    "get_my_book",
+    { title: "My shelving of a book", description: "How the signed-in user has shelved, rated and reviewed one book.", inputSchema: { book_id: bookId }, annotations: READ },
+    ({ book_id }) => run(() => gr.myBook(book_id)),
+  );
+
+  server.registerTool(
+    "search_books",
+    {
+      title: "Search Goodreads",
+      description: "Search Goodreads books by title, author or ISBN.",
+      inputSchema: { query: z.string(), limit: z.number().int().min(1).max(30).default(10) },
+      annotations: READ,
+    },
+    ({ query, limit }) => run(() => gr.search(query, limit)),
+  );
+
+  server.registerTool(
+    "lookup_isbn",
+    { title: "Look up ISBN", description: "Full book details for an ISBN-10 or ISBN-13.", inputSchema: { isbn: z.string() }, annotations: READ },
+    ({ isbn }) => run(() => gr.isbn(isbn)),
+  );
+
+  server.registerTool(
+    "get_book",
+    {
+      title: "Get book",
+      description:
+        "Full details for a book: description, authors, series, genres, edition details, ISBNs, average rating and distribution, awards, and the signed-in user's own shelf/rating/review of it.",
+      inputSchema: { book_id: bookId },
+      annotations: READ,
+    },
+    ({ book_id }) => run(() => gr.book(book_id)),
+  );
+
+  server.registerTool(
+    "get_reviews",
+    {
+      title: "Reader reviews",
+      description: "Other readers' reviews of a book (text, stars, likes, date, reviewer). Filter by star range.",
+      inputSchema: {
+        book_id: bookId,
+        limit: z.number().int().min(1).max(200).default(20),
+        min_rating: z.number().int().min(1).max(5).optional(),
+        max_rating: z.number().int().min(1).max(5).optional(),
+        exclude_spoilers: z.boolean().default(false),
+      },
+      annotations: READ,
+    },
+    (a) => run(() => gr.reviews(a.book_id, { limit: a.limit, minRating: a.min_rating, maxRating: a.max_rating, excludeSpoilers: a.exclude_spoilers })),
+  );
+
+  server.registerTool(
+    "similar_books",
+    { title: "Readers also enjoyed", description: "Goodreads' 'readers also enjoyed' list for a book.", inputSchema: { book_id: bookId, limit: z.number().int().min(1).max(100).default(20) }, annotations: READ },
+    ({ book_id, limit }) => run(() => gr.similar(book_id, limit)),
+  );
+
+  server.registerTool(
+    "get_editions",
+    { title: "Editions", description: "Editions of a book: format, publisher, date, language, ISBNs.", inputSchema: { book_id: bookId, limit: z.number().int().min(1).max(200).default(30) }, annotations: READ },
+    ({ book_id, limit }) => run(() => gr.editions(book_id, limit)),
+  );
+
+  server.registerTool(
+    "get_series",
+    {
+      title: "Series",
+      description: "Books in the series a book belongs to, in reading order. series_index picks among multiple series (see get_book's series list).",
+      inputSchema: { book_id: bookId, series_index: z.number().int().min(0).default(0), limit: z.number().int().min(1).max(100).default(50) },
+      annotations: READ,
+    },
+    ({ book_id, series_index, limit }) => run(() => gr.series(book_id, series_index, limit)),
+  );
+
+  server.registerTool(
+    "get_author",
+    { title: "Author", description: "Author profile: bio, born/died, genres, influences, rating totals.", inputSchema: { author_id: z.union([z.number().int(), z.string()]) }, annotations: READ },
+    ({ author_id }) => run(() => gr.author(author_id)),
+  );
+
+  server.registerTool(
+    "author_books",
+    {
+      title: "Author's books",
+      description: "An author's books, most popular first. Pass author_id, or book_id to use that book's primary author.",
+      inputSchema: { author_id: z.union([z.number().int(), z.string()]).optional(), book_id: bookId.optional(), limit: z.number().int().min(1).max(200).default(30) },
+      annotations: READ,
+    },
+    ({ author_id, book_id, limit }) => run(() => gr.authorBooks({ authorId: author_id, bookId: book_id, limit })),
+  );
+
+  server.registerTool(
+    "shelve_book",
+    {
+      title: "Add to shelf",
+      description:
+        "Put a book on a shelf in the user's Goodreads account. to-read / currently-reading / read are exclusive (moving between them replaces the old one); custom shelves are tags added on top.",
+      inputSchema: { book_id: bookId, shelf: z.string().describe('e.g. "to-read", "currently-reading", "read" or a custom shelf') },
+      annotations: WRITE,
+    },
+    ({ book_id, shelf }) => run(() => gr.shelve(book_id, shelf)),
+  );
+
+  server.registerTool(
+    "unshelve_book",
+    { title: "Remove from shelf", description: "Remove a book from a shelf in the user's account.", inputSchema: { book_id: bookId, shelf: z.string() }, annotations: { ...WRITE, destructiveHint: true } },
+    ({ book_id, shelf }) => run(() => gr.unshelve(book_id, shelf)),
+  );
+
+  server.registerTool(
+    "rate_book",
+    { title: "Rate book", description: "Set the user's star rating (1-5) for a book; 0 clears it.", inputSchema: { book_id: bookId, rating: z.number().int().min(0).max(5) }, annotations: WRITE },
+    ({ book_id, rating }) => run(() => gr.rate(book_id, rating)),
+  );
+
+  server.registerTool(
+    "review_book",
+    {
+      title: "Write review",
+      description: "Write or replace the user's review text for a book (empty text removes it). Optionally set the rating, spoiler flag and date read.",
+      inputSchema: {
+        book_id: bookId,
+        text: z.string(),
+        rating: z.number().int().min(0).max(5).optional(),
+        spoiler: z.boolean().default(false),
+        date_read: z.string().optional().describe("YYYY-MM-DD"),
+      },
+      annotations: WRITE,
+    },
+    (a) => run(() => gr.review(a.book_id, { text: a.text, rating: a.rating, spoiler: a.spoiler, dateRead: a.date_read })),
+  );
+
+  return server;
+}
+
+export async function handleMcpRequest(req: Request): Promise<Response> {
+  const server = createMcpServer();
+  const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+  await server.connect(transport);
+  try {
+    return await transport.handleRequest(req);
+  } finally {
+    void transport.close();
+    void server.close();
+  }
+}
