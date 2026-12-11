@@ -1,4 +1,4 @@
-// Live read-only checks against Goodreads. Needs Chrome from `bun run chrome`, signed in.
+// Live read-only checks against Goodreads. Needs a saved login (`bun run login`).
 import { expect, test } from "bun:test";
 import * as gr from "../src/goodreads";
 
@@ -20,7 +20,7 @@ test("isbn", async () => expect((await gr.isbn("9780593135204")).title).toBe("Pr
 test("book", async () => {
   const b = await gr.book(3);
   expect(b.series[0].title).toBe("Harry Potter");
-  expect(b.rating_distribution["5"]).toBeGreaterThan(1_000_000);
+  expect(b.rating_distribution!["5"]).toBeGreaterThan(1_000_000);
 }, T);
 test("reviews filter", async () => {
   const r = await gr.reviews(54493401, { limit: 3, maxRating: 1 });
@@ -33,5 +33,15 @@ test("series order", async () => {
   const s = await gr.series(68428, 0, 3);
   expect(s.books.map((b: any) => b.position)).toEqual(["1", "2", "3"]);
 }, T);
-test("author", async () => expect((await gr.author(1077326)).born).toBe("1965-07-31"), T);
+test("author", async () => {
+  const a = await gr.author(1077326);
+  expect(a.name).toBe("J.K. Rowling");
+  expect(a.works_count).toBeGreaterThan(100);
+  expect(a.about).toContain("Rowling");
+}, T);
 test("author books", async () => expect((await gr.authorBooks({ authorId: 6540057, limit: 3 })).books[0].title).toBe("Project Hail Mary"), T);
+test("exclusive shelves", async () => {
+  const s = (await gr.shelves()).shelves;
+  expect(s.find((x: any) => x.name === "read")?.exclusive).toBe(true);
+}, T);
+test("unknown user", async () => expect(gr.shelves(999999999999)).rejects.toMatchObject({ code: "not_found" }), T);

@@ -4,12 +4,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
-import { GoodreadsError } from "./browser";
+import { GoodreadsError } from "./http";
 import * as gr from "./goodreads";
 
 const INSTRUCTIONS = `Live access to Goodreads through the user's own signed-in account.
 - The user's library: list_shelves and list_books (shelves, ratings, review text, private notes, dates read). get_my_book shows how the user has shelved, rated and reviewed one book.
-- Changing the library: shelve_book, unshelve_book, rate_book, review_book. These write to the user's real Goodreads account; only call them when the user asks for that change.
+- Changing the library: shelve_book, unshelve_book, remove_book, rate_book, review_book, set_notes, set_dates, create_shelf, delete_shelf. These write to the user's real Goodreads account; only call them when the user asks for that change.
 - Catalog: search_books, lookup_isbn, get_book, get_reviews (other readers' reviews), similar_books, get_editions, get_series, get_author, author_books.
 - Other users: pass user_id (the number in goodreads.com/user/show/<id>) to list_shelves / list_books. Private profiles return a forbidden error.
 - Book ids are Goodreads numeric book ids (goodreads.com/book/show/<id>). Shelf names are slugs: to-read, currently-reading, read, or custom shelves from list_shelves.
@@ -183,7 +183,7 @@ export function createMcpServer() {
     {
       title: "Add to shelf",
       description:
-        "Put a book on a shelf in the user's Goodreads account. to-read / currently-reading / read are exclusive (moving between them replaces the old one); custom shelves are tags added on top.",
+        "Put a book on a shelf in the user's Goodreads account. Exclusive shelves (see list_shelves: to-read, currently-reading, read, and any custom exclusive ones like did-not-finish) replace each other; other custom shelves are tags added on top. Rating a book also marks it read.",
       inputSchema: { book_id: bookId, shelf: z.string().describe('e.g. "to-read", "currently-reading", "read" or a custom shelf') },
       annotations: WRITE,
     },
@@ -192,7 +192,7 @@ export function createMcpServer() {
 
   server.registerTool(
     "unshelve_book",
-    { title: "Remove from shelf", description: "Remove a book from a shelf in the user's account.", inputSchema: { book_id: bookId, shelf: z.string() }, annotations: { ...WRITE, destructiveHint: true } },
+    { title: "Remove from shelf", description: "Remove a book from a shelf in the user's account. Removing it from its exclusive shelf (e.g. to-read) removes it from the library.", inputSchema: { book_id: bookId, shelf: z.string() }, annotations: { ...WRITE, destructiveHint: true } },
     ({ book_id, shelf }) => run(() => gr.unshelve(book_id, shelf)),
   );
 
@@ -206,17 +206,47 @@ export function createMcpServer() {
     "review_book",
     {
       title: "Write review",
-      description: "Write or replace the user's review text for a book (empty text removes it). Optionally set the rating, spoiler flag and date read.",
-      inputSchema: {
-        book_id: bookId,
-        text: z.string(),
-        rating: z.number().int().min(0).max(5).optional(),
-        spoiler: z.boolean().default(false),
-        date_read: z.string().optional().describe("YYYY-MM-DD"),
-      },
+      description: "Write or replace the user's review text for a book (empty text removes it). Optionally set the rating and spoiler flag.",
+      inputSchema: { book_id: bookId, text: z.string(), rating: z.number().int().min(0).max(5).optional(), spoiler: z.boolean().default(false) },
       annotations: WRITE,
     },
-    (a) => run(() => gr.review(a.book_id, { text: a.text, rating: a.rating, spoiler: a.spoiler, dateRead: a.date_read })),
+    (a) => run(() => gr.review(a.book_id, { text: a.text, rating: a.rating, spoiler: a.spoiler })),
+  );
+
+  server.registerTool(
+    "set_notes",
+    { title: "Private notes", description: "Set the user's private notes on a book (empty string clears them).", inputSchema: { book_id: bookId, notes: z.string() }, annotations: WRITE },
+    ({ book_id, notes }) => run(() => gr.setNotes(book_id, notes)),
+  );
+
+  const dateArg = z.string().regex(/^\d{4}(-\d{2}(-\d{2})?)?$/).optional();
+  server.registerTool(
+    "set_dates",
+    {
+      title: "Reading dates",
+      description: "Set when the user started and/or finished a book (YYYY-MM-DD, YYYY-MM or YYYY). Applies to the latest read-through unless reading_session_id is given (see get_my_book). Goodreads doesn't allow clearing dates this way.",
+      inputSchema: { book_id: bookId, date_started: dateArg, date_read: dateArg, reading_session_id: z.string().optional() },
+      annotations: WRITE,
+    },
+    (a) => run(() => gr.setDates(a.book_id, { started: a.date_started, read: a.date_read, sessionId: a.reading_session_id })),
+  );
+
+  server.registerTool(
+    "create_shelf",
+    { title: "Create shelf", description: "Create a custom (non-exclusive) shelf in the user's account.", inputSchema: { name: z.string() }, annotations: WRITE },
+    ({ name }) => run(() => gr.createShelf(name)),
+  );
+
+  server.registerTool(
+    "delete_shelf",
+    { title: "Delete shelf", description: "Delete one of the user's custom shelves. Books stay in the library; only the shelf label goes.", inputSchema: { name: z.string() }, annotations: { ...WRITE, destructiveHint: true } },
+    ({ name }) => run(() => gr.deleteShelf(name)),
+  );
+
+  server.registerTool(
+    "remove_book",
+    { title: "Remove from library", description: "Remove a book from the user's Goodreads library entirely (shelves, rating, review, dates).", inputSchema: { book_id: bookId }, annotations: { ...WRITE, destructiveHint: true } },
+    ({ book_id }) => run(() => gr.removeBook(book_id)),
   );
 
   return server;

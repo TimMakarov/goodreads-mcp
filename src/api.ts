@@ -1,7 +1,8 @@
 /** REST API: Goodreads as a clean JSON API, backed by your signed-in browser session. */
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { browser, GoodreadsError } from "./browser";
+import { GoodreadsError } from "./http";
+import * as session from "./session";
 import * as gr from "./goodreads";
 import { handleMcpRequest } from "./mcp";
 
@@ -61,13 +62,18 @@ app.get("/", (c) =>
       "GET /v1/status",
       "GET /v1/me",
       "GET /v1/me/shelves",
+      "POST /v1/me/shelves {name}",
+      "DELETE /v1/me/shelves/{name}",
       "GET /v1/me/books?shelf=&page=&per_page=&sort=&order=&q=&all=true",
       "GET /v1/me/books/{book_id}",
       "PUT /v1/me/books/{book_id}/shelf {shelf}",
       "DELETE /v1/me/books/{book_id}/shelf/{shelf}",
       "PUT /v1/me/books/{book_id}/rating {rating}",
       "DELETE /v1/me/books/{book_id}/rating",
-      "PUT /v1/me/books/{book_id}/review {text, rating?, spoiler?, date_read?}",
+      "PUT /v1/me/books/{book_id}/review {text, rating?, spoiler?}",
+      "PUT /v1/me/books/{book_id}/notes {notes}",
+      "PUT /v1/me/books/{book_id}/dates {date_started?, date_read?, reading_session_id?} (set/change only)",
+      "DELETE /v1/me/books/{book_id}",
       "GET /v1/users/{user_id}/shelves",
       "GET /v1/users/{user_id}/books",
       "GET /v1/books/search?q=&limit=",
@@ -84,21 +90,23 @@ app.get("/", (c) =>
 );
 
 app.get("/v1/status", async (c) => {
-  const chrome = await browser.status();
-  let account = null;
-  let signedIn = false;
-  if (chrome.reachable) {
-    try {
-      account = await gr.me();
-      signedIn = true;
-    } catch {}
+  if (!session.hasSession()) return c.json({ ok: false, signed_in: false, message: "No login saved. Run `bun run login`." }, 503);
+  try {
+    return c.json({ ok: true, signed_in: true, account: await gr.me(), login_saved_at: session.savedAt() });
+  } catch (e) {
+    return c.json({ ok: false, signed_in: false, message: (e as Error).message }, 503);
   }
-  return c.json({ ok: chrome.reachable && signedIn, chrome, signed_in: signedIn, account }, chrome.reachable && signedIn ? 200 : 503);
 });
 
 // --------------------------------------------------------------- me
 app.get("/v1/me", async (c) => c.json(await gr.me()));
 app.get("/v1/me/shelves", async (c) => c.json(await gr.shelves()));
+app.post("/v1/me/shelves", async (c) => {
+  const { name } = await body(c);
+  if (typeof name !== "string") throw new GoodreadsError("Body must include a shelf name", "bad_request");
+  return c.json(await gr.createShelf(name));
+});
+app.delete("/v1/me/shelves/:name", async (c) => c.json(await gr.deleteShelf(c.req.param("name"))));
 app.get("/v1/me/books", async (c) => c.json(await listBooks(c)));
 app.get("/v1/me/books/:id", async (c) => c.json(await gr.myBook(c.req.param("id"))));
 app.put("/v1/me/books/:id/shelf", async (c) => {
@@ -115,8 +123,18 @@ app.delete("/v1/me/books/:id/rating", async (c) => c.json(await gr.rate(c.req.pa
 app.put("/v1/me/books/:id/review", async (c) => {
   const b = await body(c);
   if (typeof b.text !== "string") throw new GoodreadsError("Body must include review text (empty string clears it)", "bad_request");
-  return c.json(await gr.review(c.req.param("id"), { text: b.text, rating: b.rating, spoiler: Boolean(b.spoiler), dateRead: b.date_read }));
+  return c.json(await gr.review(c.req.param("id"), { text: b.text, rating: b.rating, spoiler: Boolean(b.spoiler) }));
 });
+app.put("/v1/me/books/:id/notes", async (c) => {
+  const { notes } = await body(c);
+  if (typeof notes !== "string") throw new GoodreadsError("Body must include notes (empty string clears them)", "bad_request");
+  return c.json(await gr.setNotes(c.req.param("id"), notes));
+});
+app.put("/v1/me/books/:id/dates", async (c) => {
+  const b = await body(c);
+  return c.json(await gr.setDates(c.req.param("id"), { started: b.date_started, read: b.date_read, sessionId: b.reading_session_id }));
+});
+app.delete("/v1/me/books/:id", async (c) => c.json(await gr.removeBook(c.req.param("id"))));
 
 // --------------------------------------------------------------- users
 app.get("/v1/users/:uid/shelves", async (c) => c.json(await gr.shelves(c.req.param("uid"))));
