@@ -12,7 +12,6 @@
     "start": "bun src/server.ts",
     "dev": "bun --watch src/server.ts",
     "mcp": "bun src/mcp-stdio.ts",
-    "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

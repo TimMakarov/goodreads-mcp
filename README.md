@@ -71,11 +71,4 @@ These come from Goodreads, not this tool:
 
 Goodreads sometimes blocks requests with a bot check. When that happens, a headless browser opens for a couple of seconds to get a new token and the request is retried.
 
-## Tests
-
-```sh
-bun test                          # read-only
-GOODREADS_TEST_WRITES=1 bun test  # also changes your account, then undoes it
-```
-
 Not affiliated with Goodreads or Amazon.
