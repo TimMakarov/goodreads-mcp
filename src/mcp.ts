@@ -32,6 +32,30 @@ function compact(v: any): any {
   return v;
 }
 
+// The library rows carry a lot of edition metadata; agents mostly need the reader's side.
+const REVIEW_PREVIEW = 400;
+function slimBook(b: any) {
+  const long = typeof b.review === "string" && b.review.length > REVIEW_PREVIEW;
+  return {
+    book_id: b.book_id,
+    title: b.title,
+    author: b.author,
+    rating: b.rating,
+    shelves: b.shelves,
+    review: long ? `${b.review.slice(0, REVIEW_PREVIEW)}…` : b.review,
+    review_truncated: long || undefined,
+    private_notes: b.private_notes,
+    date_started: b.date_started,
+    date_read: b.date_read,
+    date_added: b.date_added,
+    read_count: b.read_count || undefined,
+    average_rating: b.average_rating,
+    pages: b.pages,
+    published: b.published,
+  };
+}
+const slimLibrary = (r: any, full: boolean) => (full ? r : { ...r, books: r.books.map(slimBook) });
+
 const ok = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(compact(data)) }] });
 const fail = (e: unknown) => ({
   isError: true,
@@ -62,7 +86,7 @@ export function createMcpServer() {
     {
       title: "List books on shelves",
       description:
-        "Books in a Goodreads library with the owner's rating, review text, private notes (own account only), shelves and dates read/added, plus book metadata. Paginated; set all=true to fetch the whole shelf in one call.",
+        "Books in a Goodreads library: the owner's rating, review, private notes (own account only), shelves, dates read/added. Reviews over 400 characters are cut short; get_my_book or full=true returns them whole. Paginated; all=true fetches the whole shelf.",
       inputSchema: {
         user_id: userId,
         shelf: z.string().default("all").describe('Shelf slug: "all", "read", "to-read", "currently-reading" or a custom shelf'),
@@ -75,14 +99,18 @@ export function createMcpServer() {
         per_page: z.number().int().min(1).max(100).default(50),
         all: z.boolean().default(false).describe("Fetch every page (up to max_books)"),
         max_books: z.number().int().min(1).max(20000).default(2000),
+        full: z.boolean().default(false).describe("Full review text plus edition metadata (ISBNs, format, cover, URLs, reading sessions)"),
       },
       annotations: READ,
     },
     (a) =>
-      run(() =>
-        a.all
-          ? gr.libraryAll({ userId: a.user_id, shelf: a.shelf, sort: a.sort, order: a.order, maxBooks: a.max_books })
-          : gr.library({ userId: a.user_id, shelf: a.shelf, sort: a.sort, order: a.order, query: a.query, page: a.page, perPage: a.per_page }),
+      run(async () =>
+        slimLibrary(
+          a.all
+            ? await gr.libraryAll({ userId: a.user_id, shelf: a.shelf, sort: a.sort, order: a.order, maxBooks: a.max_books })
+            : await gr.library({ userId: a.user_id, shelf: a.shelf, sort: a.sort, order: a.order, query: a.query, page: a.page, perPage: a.per_page }),
+          a.full,
+        ),
       ),
   );
 

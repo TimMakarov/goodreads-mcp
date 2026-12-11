@@ -147,13 +147,19 @@ function readingSessions(row: El) {
     for (const a of row.querySelectorAll(`td.field.${col} a[onclick*="reading_session_id"]`)) {
       const on = a.getAttribute("onclick") ?? "";
       const sid = on.match(/reading_session_id: "([^"]+)"/)?.[1] ?? on.match(/reading_session_id: &quot;([^&]+)&quot;/)?.[1];
-      if (!sid) continue;
+      if (!sid || sid === "new") continue;
       const val = on.match(/value: "(\d{4}-\d{2}-\d{2})"/)?.[1] ?? null;
       const s = ids.get(sid) ?? { id: sid, started: null, read: null };
       if (kind === "read_at") s.read = val ?? s.read;
       else s.started = val ?? s.started;
       ids.set(sid, s);
     }
+  }
+  if (!ids.size) {
+    // Other users' rows show dates as plain text, one row per read-through.
+    const started = ([...row.querySelectorAll("td.field.date_started .date_started_value")] as El[]).map((e) => date(txt(e)));
+    const read = ([...row.querySelectorAll("td.field.date_read .date_read_value")] as El[]).map((e) => date(txt(e)));
+    for (let i = 0; i < Math.max(started.length, read.length); i++) ids.set(String(i), { id: "", started: started[i] ?? null, read: read[i] ?? null });
   }
   return [...ids.values()];
 }
@@ -165,7 +171,9 @@ function parseRow(row: El) {
   let rating = stars ? num(stars.getAttribute("data-rating")) : null;
   const ro = row.querySelector("td.field.rating .readOnlyStars");
   if (!rating && ro) rating = ro.querySelectorAll(".readOnlyStar.full").length || null;
-  const shelvesList = ([...row.querySelectorAll('td.field.shelves a[href*="shelf="], td.field.shelves a[href*="tag="]')] as El[])
+  // On other users' lists the "shelves" column is replaced by the viewer's own star widget.
+  const shelvesTd = /shelves/i.test(txt(row.querySelector("td.field.shelves label"))) ? row.querySelector("td.field.shelves") : null;
+  const shelvesList = ([...(shelvesTd?.querySelectorAll('a[href*="shelf="], a[href*="tag="]') ?? [])] as El[])
     .map((a) => shelfOf(a.getAttribute("href")))
     .filter(Boolean) as string[];
   const sessions = readingSessions(row);
@@ -193,11 +201,11 @@ function parseRow(row: El) {
     rating: rating ? Math.round(rating) : null,
     shelves: [...new Set(shelvesList)],
     review: reviewText(row.querySelector("td.field.review")),
-    private_notes: !notes || /^none$/i.test(notes) ? null : notes,
+    private_notes: !notes || /^none$|^notes are private!?$/i.test(notes) ? null : notes,
     date_added: date(txt(cell(row, "date_added"))),
     date_started: sessions.find((s) => s.started)?.started ?? null,
     date_read: sessions.find((s) => s.read)?.read ?? null,
-    reading_sessions: sessions.map((s) => ({ id: s.id, started: s.started, read: s.read })),
+    reading_sessions: sessions.filter((s) => s.id || s.started || s.read).map((s) => ({ id: s.id || null, started: s.started, read: s.read })),
     read_count: int(txt(cell(row, "read_count"))),
     url: titleA ? abs(titleA.getAttribute("href")) : null,
     review_url: reviewId ? `${ORIGIN}/review/show/${reviewId}` : null,
@@ -219,6 +227,7 @@ export async function library(o: LibraryOptions = {}) {
   if (o.query) p.set("search[query]", o.query);
   const d = doc((await request(`/review/list/${uid}?${p}`)).text);
   const books = ([...d.querySelectorAll('tr[id^="review_"]')] as El[]).map(parseRow);
+  if (shelf !== "all") for (const b of books) if (!b.shelves.length) b.shelves = [shelf];
   const total = int((txt(d.querySelector("title")).match(/\(([\d,]+) books?\)/) || [])[1]);
   if (!books.length && total == null && /private/i.test(txt(d.body).slice(0, 4000))) throw new GoodreadsError("This user's books are private.", "forbidden");
   return {

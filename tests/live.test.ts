@@ -14,6 +14,9 @@ test("public user library + ratings", async () => {
   const r = await gr.library({ userId: 1, shelf: "read", perPage: 5, sort: "rating" });
   expect(r.total).toBeGreaterThan(100);
   expect(r.books[0].rating).toBe(5);
+  expect(r.books[0].shelves).toEqual(["read"]);
+  expect(r.books.some((b: any) => b.date_read)).toBe(true);
+  expect(r.books.every((b: any) => b.private_notes === null)).toBe(true);
 }, T);
 test("search", async () => expect((await gr.search("project hail mary", 5)).results[0].book_id).toBe(54493401), T);
 test("isbn", async () => expect((await gr.isbn("9780593135204")).title).toBe("Project Hail Mary"), T);
